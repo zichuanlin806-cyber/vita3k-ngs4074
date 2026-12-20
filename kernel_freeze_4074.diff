@@ -1,0 +1,88 @@
+diff --git a/vita3k/kernel/include/kernel/thread/thread_state.h b/vita3k/kernel/include/kernel/thread/thread_state.h
+index ebd51b1..cfb21e5 100644
+--- a/vita3k/kernel/include/kernel/thread/thread_state.h
++++ b/vita3k/kernel/include/kernel/thread/thread_state.h
+@@ -75,6 +75,9 @@ struct ThreadState {
+     // set to true if thread is processing kernel callbacks
+     bool is_processing_callbacks = false;
+ 
++    // true while this thread runs its thread-end event callback (status is temporarily run)
++    bool in_end_callback = false;
++
+     CPUStatePtr cpu;
+     ThreadStatus status = ThreadStatus::dormant;
+ 
+diff --git a/vita3k/kernel/src/thread.cpp b/vita3k/kernel/src/thread.cpp
+index cad36c0..6b13750 100644
+--- a/vita3k/kernel/src/thread.cpp
++++ b/vita3k/kernel/src/thread.cpp
+@@ -131,6 +131,12 @@ void ThreadState::raise_waiting_threads() {
+ 
+ int ThreadState::start(SceSize arglen, const Ptr<void> argp, bool run_entry_callback) {
+     std::unique_lock<std::mutex> thread_lock(mutex);
++    // A thread running its end callback is temporarily marked run: wait for that callback to
++    // finish so a start during the ending window does not fail with SCE_KERNEL_ERROR_RUNNING.
++    if (in_end_callback)
++        LOG_INFO("ThreadState::start: waiting for end callback of thread {} ({})", id, name);
++    while (in_end_callback)
++        status_cond.wait(thread_lock);
+     if (status != ThreadStatus::dormant)
+         return SCE_KERNEL_ERROR_RUNNING;
+ 
+@@ -210,9 +216,9 @@ void ThreadState::run_loop() {
+         if (!kernel.thread_event_end)
+             return;
+ 
+-        const ThreadStatus old_status = status;
+         const uint32_t old_returned_value = returned_value;
+         status = ThreadStatus::run;
++        in_end_callback = true;
+ 
+         lock.unlock();
+         const int ret = run_callback(kernel.thread_event_end.address(), { SCE_KERNEL_THREAD_EVENT_TYPE_END, static_cast<uint32_t>(id), 0, kernel.thread_event_end_arg });
+@@ -220,8 +226,12 @@ void ThreadState::run_loop() {
+             LOG_WARN("Thread end event handler returned {}", log_hex(ret));
+         lock.lock();
+ 
+-        status = old_status;
++        // The end callback is done: the thread is dormant again, so a start during the ending
++        // window can go ahead once start() has waited for in_end_callback to clear.
++        status = ThreadStatus::dormant;
+         returned_value = old_returned_value;
++        in_end_callback = false;
++        status_cond.notify_all();
+     };
+ 
+     while (true) {
+@@ -390,7 +400,12 @@ uint32_t ThreadState::run_guest_function(Address callback_address, SceSize args,
+     const auto old_entry_point = entry_point;
+     entry_point = callback_address;
+ 
+-    start(args, argp);
++    const int start_result = start(args, argp);
++    if (start_result != 0) {
++        LOG_ERROR("run_guest_function: start failed for thread {} ({}): {}", id, name, log_hex(start_result));
++        entry_point = old_entry_point;
++        return static_cast<uint32_t>(start_result);
++    }
+     {
+         std::unique_lock<std::mutex> lock(mutex);
+         status_cond.wait(lock, [&]() { return status == ThreadStatus::dormant; });
+diff --git a/vita3k/modules/SceKernelThreadMgr/SceThreadmgr.cpp b/vita3k/modules/SceKernelThreadMgr/SceThreadmgr.cpp
+index b59fb56..df94c7d 100644
+--- a/vita3k/modules/SceKernelThreadMgr/SceThreadmgr.cpp
++++ b/vita3k/modules/SceKernelThreadMgr/SceThreadmgr.cpp
+@@ -726,7 +726,12 @@ EXPORT(int, _sceKernelStartThread, SceUID thid, SceSize arglen, Ptr<void> argp)
+     }
+ 
+     if (thread->status == ThreadStatus::run) {
+-        return RET_ERROR(SCE_KERNEL_ERROR_RUNNING);
++        // A thread running its end callback is temporarily marked run; another thread may
++        // legitimately start it again once the callback finishes (start() waits for that).
++        if (!thread->in_end_callback || thread->id == thread_id) {
++            LOG_ERROR("_sceKernelStartThread: thread {} ({}) is already running (caller {})", thid, thread->name, thread_id);
++            return RET_ERROR(SCE_KERNEL_ERROR_RUNNING);
++        }
+     }
+ 
+     const int res = thread->start(arglen, argp, true);
