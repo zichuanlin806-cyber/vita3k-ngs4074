@@ -1,0 +1,16 @@
+diff --git a/vita3k/audio/include/audio/impl/sdl_audio.h b/vita3k/audio/include/audio/impl/sdl_audio.h
+--- a/vita3k/audio/include/audio/impl/sdl_audio.h
++++ b/vita3k/audio/include/audio/impl/sdl_audio.h
+@@ -56,4 +56,12 @@ struct SDLAudioOutPort : public AudioOutPort {
+     SDLAudioOutPort(AudioStreamPtr stream, AudioAdapter &adapter)
+         : stream(std::move(stream))
+         , adapter(dynamic_cast<SDLAudioAdapter &>(adapter)) {}
++
++    ~SDLAudioOutPort() override {
++        if (stream) {
++            SDL_SetAudioStreamGetCallback(stream.get(), nullptr, nullptr);
++            SDL_UnbindAudioStream(stream.get());
++            stream.reset();
++        }
++    }
+ };
