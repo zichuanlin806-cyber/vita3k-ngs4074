@@ -63,6 +63,19 @@ jobs:
           git apply --verbose ../ci-files/achievements_4074.diff
           git status --short
 
+      - name: Apply direct install patch
+        working-directory: src
+        run: |
+          git apply --verbose ../ci-files/direct_install_4074.diff
+          git status --short
+
+      - name: Prepare trophy fix asset and release build
+        run: |
+          mkdir -p src/android/app/assets/trophy_fix
+          cp ci-files/trophy_fix_TROP.SFM src/android/app/assets/trophy_fix/TROP.SFM
+          sed -i 's/BUILD_TYPE="Reldebug"/BUILD_TYPE="Release"/' src/.ci/build-android.sh
+          grep -n 'BUILD_TYPE=' src/.ci/build-android.sh
+
       - name: Restore vcpkg binary cache
         uses: actions/cache@v6
         with:

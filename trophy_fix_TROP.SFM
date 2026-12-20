@@ -1,0 +1,120 @@
+<!--Sce-Np-Trophy-Signature: 4c39b98c0100000000000000a5f8af057e5c91aeee8dd5c0bb85b2b2ec4ed6869557b1095aeaaab907d54157343674fb5ef4ec939857766a507f227471e71c914dd247d442fffba9693c794d3f7c3ce095bd49602651ff978d5ea82a256af73891d87178e2e47f6f38c819d423b9c6cba0d4a906e18a01e540d58a663165bd7f772b91849bdd17c68e852615bfbc21d1ea5c5a2e35fd2c41ac1f46914e68620c-->
+<trophyconf version="1.1" platform="psp2" policy="large">
+ <npcommid>NPWR06898_00</npcommid>
+ <trophyset-version>01.00</trophyset-version>
+ <parental-level license-area="default">0</parental-level>
+ <title-name>伪恋　出嫁！？</title-name>
+ <title-detail>这是《伪恋　出嫁！？》的奖杯数据。</title-detail>
+ <trophy id="000" hidden="no" ttype="P" pid="-1">
+  <name>全收集</name>
+  <detail>获得了全部奖杯。</detail>
+ </trophy>
+ <trophy id="001" hidden="no" ttype="B" pid="000">
+  <name>序幕</name>
+  <detail>通关了序章事件。</detail>
+ </trophy>
+ <trophy id="002" hidden="yes" ttype="S" pid="000">
+  <name>后门</name>
+  <detail>通关了隐藏的序章事件。</detail>
+ </trophy>
+ <trophy id="003" hidden="no" ttype="S" pid="000">
+  <name>恋人</name>
+  <detail>迎来了与千棘的幸福结局。</detail>
+ </trophy>
+ <trophy id="004" hidden="yes" ttype="B" pid="000">
+  <name>结婚</name>
+  <detail>迎来了与千棘的另一个结局。</detail>
+ </trophy>
+ <trophy id="005" hidden="no" ttype="S" pid="000">
+  <name>女友</name>
+  <detail>迎来了与小咲的幸福结局。</detail>
+ </trophy>
+ <trophy id="006" hidden="yes" ttype="B" pid="000">
+  <name>监禁</name>
+  <detail>迎来了与小咲的另一个结局。</detail>
+ </trophy>
+ <trophy id="007" hidden="no" ttype="S" pid="000">
+  <name>秘密</name>
+  <detail>迎来了与诚士郎的幸福结局。</detail>
+ </trophy>
+ <trophy id="008" hidden="yes" ttype="B" pid="000">
+  <name>互换</name>
+  <detail>迎来了与诚士郎的另一个结局。</detail>
+ </trophy>
+ <trophy id="009" hidden="no" ttype="S" pid="000">
+  <name>逃亡</name>
+  <detail>迎来了与万里花的幸福结局。</detail>
+ </trophy>
+ <trophy id="010" hidden="yes" ttype="B" pid="000">
+  <name>偶像</name>
+  <detail>迎来了与万里花的另一个结局。</detail>
+ </trophy>
+ <trophy id="011" hidden="yes" ttype="S" pid="000">
+  <name>朋友</name>
+  <detail>迎来了与琉璃的平稳结局。</detail>
+ </trophy>
+ <trophy id="012" hidden="yes" ttype="B" pid="000">
+  <name>眼镜</name>
+  <detail>迎来了与琉璃的另一个结局。</detail>
+ </trophy>
+ <trophy id="013" hidden="yes" ttype="S" pid="000">
+  <name>觉醒</name>
+  <detail>迎来了真正的结局。</detail>
+ </trophy>
+ <trophy id="014" hidden="yes" ttype="B" pid="000">
+  <name>后宫</name>
+  <detail>迎来了安逸的结局。</detail>
+ </trophy>
+ <trophy id="015" hidden="yes" ttype="G" pid="000">
+  <name>真结局</name>
+  <detail>观看了全部真结局。</detail>
+ </trophy>
+ <trophy id="016" hidden="yes" ttype="S" pid="000">
+  <name>另一结局</name>
+  <detail>观看了全部另一结局。</detail>
+ </trophy>
+ <trophy id="017" hidden="yes" ttype="B" pid="000">
+  <name>重来</name>
+  <detail>被小玉的力量送回了第一天。</detail>
+ </trophy>
+ <trophy id="018" hidden="no" ttype="B" pid="000">
+  <name>精疲力尽</name>
+  <detail>HP降到了零。</detail>
+ </trophy>
+ <trophy id="019" hidden="no" ttype="G" pid="000">
+  <name>探病</name>
+  <detail>观看了所有女孩的探病事件。</detail>
+ </trophy>
+ <trophy id="020" hidden="no" ttype="G" pid="000">
+  <name>道具</name>
+  <detail>使用了10次道具。</detail>
+ </trophy>
+ <trophy id="021" hidden="no" ttype="G" pid="000">
+  <name>收藏</name>
+  <detail>获得了全部道具。</detail>
+ </trophy>
+ <trophy id="022" hidden="no" ttype="G" pid="000">
+  <name>相册</name>
+  <detail>收集了全部事件CG。</detail>
+ </trophy>
+ <trophy id="023" hidden="no" ttype="B" pid="000">
+  <name>真爱</name>
+  <detail>游玩了真爱模式＋。</detail>
+ </trophy>
+ <trophy id="024" hidden="yes" ttype="G" pid="000">
+  <name>出嫁</name>
+  <detail>在真爱模式＋中与四位女孩结缘。</detail>
+ </trophy>
+ <trophy id="025" hidden="no" ttype="B" pid="000">
+  <name>蹑手</name>
+  <detail>通关了潜行游戏。</detail>
+ </trophy>
+ <trophy id="026" hidden="no" ttype="G" pid="000">
+  <name>蹑脚</name>
+  <detail>在所有潜行游戏中刷新了纪录。</detail>
+ </trophy>
+ <trophy id="027" hidden="no" ttype="B" pid="000">
+  <name>抽鬼牌</name>
+  <detail>在抽鬼牌中获得了第一名。</detail>
+ </trophy>
+</trophyconf>

@@ -1,0 +1,380 @@
+diff --git a/android/app/build.gradle b/android/app/build.gradle
+index 892cf00..13fddef 100644
+--- a/android/app/build.gradle
++++ b/android/app/build.gradle
+@@ -19,11 +19,11 @@ android {
+ 	}
+ 
+ 	defaultConfig {
+-		applicationId = "org.vita3k.emulator"
++		applicationId = "com.nisekoi.yomeiri"
+ 		minSdk = 28
+ 		targetSdk = 35
+-		versionCode = 21
+-		versionName = "0.2.1"
++		versionCode = 240
++		versionName = "2.6.3.6"
+ 
+ 		ndk {
+ 			abiFilters "arm64-v8a", "x86_64"
+diff --git a/android/app/src/main/java/org/vita3k/emulator/DataPack.java b/android/app/src/main/java/org/vita3k/emulator/DataPack.java
+new file mode 100644
+index 0000000..77af0d0
+--- /dev/null
++++ b/android/app/src/main/java/org/vita3k/emulator/DataPack.java
+@@ -0,0 +1,319 @@
++package org.vita3k.emulator;
++
++import android.app.Activity;
++import android.app.AlertDialog;
++import android.content.Context;
++import android.content.SharedPreferences;
++import android.os.Handler;
++import android.os.Looper;
++import android.util.Log;
++import android.widget.Toast;
++
++import org.json.JSONObject;
++
++import java.io.BufferedInputStream;
++import java.io.BufferedOutputStream;
++import java.io.ByteArrayOutputStream;
++import java.io.File;
++import java.io.FileInputStream;
++import java.io.FileOutputStream;
++import java.io.InputStream;
++import java.io.OutputStream;
++import java.io.SequenceInputStream;
++import java.nio.charset.StandardCharsets;
++import java.util.ArrayList;
++import java.util.Arrays;
++import java.util.Collections;
++import java.util.List;
++import java.util.zip.ZipEntry;
++import java.util.zip.ZipInputStream;
++
++/**
++ * Extracts the bundled game data pack on first launch and restores the corrected
++ * Chinese trophy description file. Existing files are never overwritten, except
++ * for the trophy file whose known-bad tail broke XML parsing.
++ */
++public final class DataPack {
++    private static final String TAG = "Vita3KDataPack";
++    private static final String PREFS = "vita3k_datapack";
++    private static final String KEY_VERSION = "installed_pack_version";
++    private static final String ASSET_MANIFEST = "datapack/manifest.json";
++    private static final String TROPHY_ASSET = "trophy_fix/TROP.SFM";
++    private static final String TROPHY_PATH = "vita/ux0/user/00/trophy/conf/NPWR06898_00/TROP.SFM";
++    private static final int BUF = 1 << 16;
++    private static volatile boolean installing = false;
++
++    private DataPack() {
++    }
++
++    public static boolean isInstalling() {
++        return installing;
++    }
++
++    private static JSONObject readManifest(Context context) {
++        try {
++            byte[] raw = readAsset(context, ASSET_MANIFEST);
++            if (raw == null) {
++                return null;
++            }
++            return new JSONObject(new String(raw, StandardCharsets.UTF_8));
++        } catch (Throwable t) {
++            Log.i(TAG, "no bundled datapack manifest", t);
++            return null;
++        }
++    }
++
++    public static String autoBootTitleId(Context context) {
++        JSONObject manifest = readManifest(context);
++        if (manifest == null) {
++            return null;
++        }
++        String id = manifest.optString("autoBootTitleId", "").trim();
++        return id.isEmpty() ? null : id;
++    }
++
++    public static String autoBootTitleName(Context context) {
++        JSONObject manifest = readManifest(context);
++        return manifest == null ? "" : manifest.optString("autoBootTitleName", "");
++    }
++
++    public static void ensure(final Activity activity) {
++        try {
++            final File dst = activity.getExternalFilesDir(null);
++            if (dst == null) {
++                Log.e(TAG, "external files dir is null");
++                return;
++            }
++            repairTrophyConfig(activity, dst);
++
++            final JSONObject manifest = readManifest(activity);
++            if (manifest == null) {
++                return;
++            }
++            final String want = manifest.optString("packVersion", "").trim();
++            if (want.isEmpty()) {
++                return;
++            }
++            final SharedPreferences sp = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
++            if (want.equals(sp.getString(KEY_VERSION, null))) {
++                return;
++            }
++            if (installing) {
++                return;
++            }
++            installing = true;
++
++            final Context app = activity.getApplicationContext();
++            AlertDialog dialog = null;
++            try {
++                dialog = new AlertDialog.Builder(activity)
++                        .setTitle("Installing game data")
++                        .setMessage("Extracting bundled game data for first launch. This takes about one minute.\nPlease keep the app open; the game will start automatically when this finishes.")
++                        .setCancelable(false)
++                        .create();
++                dialog.setCanceledOnTouchOutside(false);
++                dialog.show();
++            } catch (Throwable t) {
++                Log.w(TAG, "progress dialog unavailable", t);
++                toast(app, "Installing game data, please wait...");
++            }
++
++            final AlertDialog progress = dialog;
++            final Handler ui = new Handler(Looper.getMainLooper());
++            Thread worker = new Thread(new Runnable() {
++                @Override
++                public void run() {
++                    String message;
++                    boolean ok;
++                    try {
++                        int[] counts = install(app, dst, sp, want);
++                        message = "Game data ready (extracted " + counts[0] + ", skipped " + counts[1] + ")";
++                        ok = true;
++                    } catch (Throwable t) {
++                        Log.e(TAG, "datapack install failed", t);
++                        message = "Game data installation failed: " + t;
++                        ok = false;
++                    }
++
++                    final String resultMessage = message;
++                    final boolean resultOk = ok;
++                    ui.post(new Runnable() {
++                        @Override
++                        public void run() {
++                            installing = false;
++                            if (progress != null) {
++                                try {
++                                    progress.dismiss();
++                                } catch (Throwable ignored) {
++                                }
++                            }
++                            toast(app, resultMessage);
++                            if (resultOk && !activity.isFinishing()) {
++                                try {
++                                    activity.recreate();
++                                } catch (Throwable t) {
++                                    Log.w(TAG, "recreate failed", t);
++                                }
++                            }
++                        }
++                    });
++                }
++            });
++            worker.setName("vita3k-datapack");
++            worker.setPriority(Thread.MIN_PRIORITY + 2);
++            worker.start();
++        } catch (Throwable t) {
++            installing = false;
++            Log.e(TAG, "ensure failed", t);
++        }
++    }
++
++    private static void repairTrophyConfig(Context context, File dst) {
++        try {
++            byte[] fixed = readAsset(context, TROPHY_ASSET);
++            if (fixed == null) {
++                return;
++            }
++            File target = new File(dst, TROPHY_PATH);
++            if (target.isFile() && target.length() == fixed.length) {
++                byte[] current = readAll(target);
++                if (current != null && Arrays.equals(current, fixed)) {
++                    return;
++                }
++            }
++            File parent = target.getParentFile();
++            if (parent != null && !parent.exists()) {
++                parent.mkdirs();
++            }
++            FileOutputStream out = new FileOutputStream(target);
++            try {
++                out.write(fixed);
++            } finally {
++                out.close();
++            }
++            Log.i(TAG, "trophy config repaired");
++        } catch (Throwable t) {
++            Log.w(TAG, "trophy config repair failed", t);
++        }
++    }
++
++    private static int[] install(Context ctx, File dst, SharedPreferences sp, String want) throws Exception {
++        InputStream in = openParts(ctx);
++        if (in == null) {
++            throw new IllegalStateException("Missing assets/datapack/pack.*.dat");
++        }
++        ZipInputStream zin = new ZipInputStream(new BufferedInputStream(in, BUF));
++        byte[] buf = new byte[BUF];
++        int written = 0;
++        int skipped = 0;
++        try {
++            ZipEntry entry;
++            while ((entry = zin.getNextEntry()) != null) {
++                String name = entry.getName();
++                if (name == null || name.isEmpty() || entry.isDirectory()) {
++                    continue;
++                }
++                if (name.startsWith("/") || name.startsWith("\\") || name.contains("..")) {
++                    Log.w(TAG, "skip suspicious entry: " + name);
++                    continue;
++                }
++                File out = new File(dst, name);
++                if (out.exists() && out.length() > 0) {
++                    skipped++;
++                    continue;
++                }
++                File parent = out.getParentFile();
++                if (parent != null && !parent.exists()) {
++                    parent.mkdirs();
++                }
++                OutputStream os = new BufferedOutputStream(new FileOutputStream(out), BUF);
++                try {
++                    int n;
++                    while ((n = zin.read(buf)) > 0) {
++                        os.write(buf, 0, n);
++                    }
++                } finally {
++                    os.close();
++                }
++                written++;
++            }
++        } finally {
++            try {
++                zin.close();
++            } catch (Throwable ignored) {
++            }
++        }
++        sp.edit().putString(KEY_VERSION, want).commit();
++        Log.i(TAG, "datapack installed: written=" + written + " skipped=" + skipped);
++        return new int[] { written, skipped };
++    }
++
++    private static void toast(Context context, String text) {
++        try {
++            Toast.makeText(context, text, Toast.LENGTH_LONG).show();
++        } catch (Throwable ignored) {
++        }
++    }
++
++    private static InputStream openParts(Context ctx) {
++        List<InputStream> parts = new ArrayList<InputStream>();
++        for (int i = 0; i < 512; i++) {
++            String path = String.format("datapack/pack.%03d.dat", i);
++            try {
++                parts.add(ctx.getAssets().open(path));
++            } catch (Throwable ex) {
++                break;
++            }
++        }
++        if (parts.isEmpty()) {
++            return null;
++        }
++        return new SequenceInputStream(Collections.enumeration(parts));
++    }
++
++    private static byte[] readAsset(Context ctx, String path) {
++        InputStream is = null;
++        try {
++            is = ctx.getAssets().open(path);
++            ByteArrayOutputStream out = new ByteArrayOutputStream();
++            byte[] buf = new byte[8192];
++            int n;
++            while ((n = is.read(buf)) > 0) {
++                out.write(buf, 0, n);
++            }
++            return out.toByteArray();
++        } catch (Throwable t) {
++            return null;
++        } finally {
++            try {
++                if (is != null) {
++                    is.close();
++                }
++            } catch (Throwable ignored) {
++            }
++        }
++    }
++
++    private static byte[] readAll(File file) {
++        InputStream is = null;
++        try {
++            is = new FileInputStream(file);
++            ByteArrayOutputStream out = new ByteArrayOutputStream();
++            byte[] buf = new byte[4096];
++            int n;
++            while ((n = is.read(buf)) > 0) {
++                out.write(buf, 0, n);
++            }
++            return out.toByteArray();
++        } catch (Throwable t) {
++            return null;
++        } finally {
++            try {
++                if (is != null) {
++                    is.close();
++                }
++            } catch (Throwable ignored) {
++            }
++        }
++    }
++}
+diff --git a/android/app/src/main/java/org/vita3k/emulator/MainActivity.kt b/android/app/src/main/java/org/vita3k/emulator/MainActivity.kt
+index 6eef2f5..d14cf17 100644
+--- a/android/app/src/main/java/org/vita3k/emulator/MainActivity.kt
++++ b/android/app/src/main/java/org/vita3k/emulator/MainActivity.kt
+@@ -101,6 +101,7 @@ class MainActivity : AppCompatActivity() {
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
+ 
++        DataPack.ensure(this)
+         prepareFrontendRuntime()
+         setTheme(R.style.Theme_Vita3K)
+ 
+@@ -118,6 +119,14 @@ class MainActivity : AppCompatActivity() {
+                 )
+             }
+         }
++
++        if (!autoBootHandled && !DataPack.isInstalling()) {
++            val titleId = DataPack.autoBootTitleId(this)
++            if (!titleId.isNullOrBlank()) {
++                autoBootHandled = true
++                launchApp(titleId, DataPack.autoBootTitleName(this))
++            }
++        }
+     }
+ 
+     fun requestStorageFolderChange(onResult: (String?) -> Unit) {
+@@ -245,4 +254,8 @@ class MainActivity : AppCompatActivity() {
+     private fun prepareFrontendRuntime() {
+         NativeLib.prepareFrontend()
+     }
++
++    companion object {
++        private var autoBootHandled = false
++    }
+ }
