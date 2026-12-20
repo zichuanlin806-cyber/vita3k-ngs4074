@@ -52,7 +52,7 @@ index 8aa0777..8f915ea 100644
      public void onWindowFocusChanged(boolean hasFocus) {
          super.onWindowFocusChanged(hasFocus);
 diff --git a/android/app/src/main/java/org/vita3k/emulator/trophies/ui/screen/TrophyBrowserRoute.kt b/android/app/src/main/java/org/vita3k/emulator/trophies/ui/screen/TrophyBrowserRoute.kt
-index 6c15cc5..90a9ba4 100644
+index 6c15cc5..c55a0e1 100644
 --- a/android/app/src/main/java/org/vita3k/emulator/trophies/ui/screen/TrophyBrowserRoute.kt
 +++ b/android/app/src/main/java/org/vita3k/emulator/trophies/ui/screen/TrophyBrowserRoute.kt
 @@ -46,7 +46,8 @@ private const val TrophyBrowserDetailFadeStartFraction = 0.68f
@@ -65,16 +65,20 @@ index 6c15cc5..90a9ba4 100644
  ) {
      val uiState by viewModel.uiState.collectAsStateWithLifecycle()
      val browserStateHolder = rememberTrophyBrowserStateHolder(initialPane = uiState.pane)
-@@ -86,6 +87,8 @@ internal fun TrophyBrowserRoute(
+@@ -86,6 +87,12 @@ internal fun TrophyBrowserRoute(
          viewModel.closeCollection()
      }
  
-+    val backFromAppAction: () -> Unit = if (exitFromGameOnBack) onExit else { backFromApp() }
++    val backFromAppAction: () -> Unit = if (exitFromGameOnBack) {
++        onExit
++    } else {
++        { backFromApp() }
++    }
 +
      BackHandler {
          when (val pane = uiState.pane) {
              TrophyViewerPane.Collections -> onExit()
-@@ -93,7 +96,7 @@ internal fun TrophyBrowserRoute(
+@@ -93,7 +100,7 @@ internal fun TrophyBrowserRoute(
                  if (pane.detailTrophyId != null) {
                      backFromDetail()
                  } else {
@@ -83,7 +87,7 @@ index 6c15cc5..90a9ba4 100644
                  }
              }
          }
-@@ -109,7 +112,7 @@ internal fun TrophyBrowserRoute(
+@@ -109,7 +116,7 @@ internal fun TrophyBrowserRoute(
                  pane = uiState.pane,
                  headerLegendAlpha = browserStateHolder.headerLegendAlpha.value,
                  onExit = onExit,
