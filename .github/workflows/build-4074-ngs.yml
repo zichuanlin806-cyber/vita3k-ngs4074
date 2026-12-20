@@ -57,6 +57,12 @@ jobs:
           git apply --verbose ../ci-files/sdl_port_lifetime_4074.diff
           git status --short
 
+      - name: Apply in-game achievements patch
+        working-directory: src
+        run: |
+          git apply --verbose ../ci-files/achievements_4074.diff
+          git status --short
+
       - name: Restore vcpkg binary cache
         uses: actions/cache@v6
         with:
