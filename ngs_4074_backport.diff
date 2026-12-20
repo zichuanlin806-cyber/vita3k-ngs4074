@@ -1,0 +1,148 @@
+diff --git a/vita3k/modules/SceNgsUser/SceNgs.cpp b/vita3k/modules/SceNgsUser/SceNgs.cpp
+index b1f6bae..f72087c 100644
+--- a/vita3k/modules/SceNgsUser/SceNgs.cpp
++++ b/vita3k/modules/SceNgsUser/SceNgs.cpp
+@@ -822,14 +822,9 @@ EXPORT(SceInt32, sceNgsVoiceKeyOff, ngs::Voice *voice) {
+         return RET_ERROR(SCE_NGS_ERROR_INVALID_ARG);
+     }
+ 
+-    voice->is_keyed_off = true;
++    // The next system update ends the voice and calls its finished callback, as games may hold their own locks here
+     voice->rack->system->voice_scheduler.off(emuenv.mem, voice);
+ 
+-    // call the finish callback, I got no idea what the module id should be in this case
+-    voice->invoke_callback(emuenv.kernel, emuenv.mem, thread_id, voice->finished_callback, voice->finished_callback_user_data, 0);
+-
+-    voice->is_keyed_off = false;
+-    voice->rack->system->voice_scheduler.stop(emuenv.mem, voice);
+     return SCE_NGS_OK;
+ }
+ 
+diff --git a/vita3k/ngs/src/modules/atrac9.cpp b/vita3k/ngs/src/modules/atrac9.cpp
+index 89409a6..eb41d01 100644
+--- a/vita3k/ngs/src/modules/atrac9.cpp
++++ b/vita3k/ngs/src/modules/atrac9.cpp
+@@ -249,6 +249,12 @@ bool Atrac9Module::decode_more_data(KernelState &kern, const MemState &mem, cons
+         state->current_byte_position_in_buffer += runtime->decoder->get_es_size();
+     }
+ 
++    // a frame with a decode error can leave its data around, so silence it by filling with zeroes instead
++    if (got_decode_error && decoded_superframe_pos < runtime->decoded_superframe_samples.size()) {
++        std::memset(runtime->decoded_superframe_samples.data() + decoded_superframe_pos, 0,
++            runtime->decoded_superframe_samples.size() - decoded_superframe_pos);
++    }
++
+     const int32_t sample_rate = data.parent->rack->system->sample_rate;
+     if (params->playback_scalar != 1 || static_cast<int>(std::round(params->playback_frequency)) != sample_rate) {
+         LOG_INFO_ONCE("The currently running game requests playback rate scaling when decoding audio. Audio might crackle.");
+diff --git a/vita3k/ngs/src/modules/player.cpp b/vita3k/ngs/src/modules/player.cpp
+index 6403d07..624c31c 100644
+--- a/vita3k/ngs/src/modules/player.cpp
++++ b/vita3k/ngs/src/modules/player.cpp
+@@ -127,6 +127,19 @@ bool PlayerModule::process(KernelState &kern, const MemState &mem, const SceUID
+         if ((state->current_buffer == -1)
+             || !params->buffer_params[state->current_buffer].buffer
+             || (params->buffer_params[state->current_buffer].bytes_count == 0)) {
++            if (state->current_buffer > -1) {
++                const int next_buffer_index = params->buffer_params[state->current_buffer].next_buffer_index;
++                if (next_buffer_index > -1
++                    && next_buffer_index < SCE_NGS_PLAYER_MAX_BUFFERS
++                    && params->buffer_params[next_buffer_index].buffer
++                    && params->buffer_params[next_buffer_index].bytes_count > 0) {
++                    state->current_buffer = next_buffer_index;
++                    state->current_byte_position_in_buffer = 0;
++                    logical->current_loop_count = 0;
++                    continue;
++                }
++            }
++
+             // Stop processing if no valid buffer is available or if the buffer is empty
+             finished = true;
+             break;
+diff --git a/vita3k/ngs/src/scheduler.cpp b/vita3k/ngs/src/scheduler.cpp
+index 67e014b..bc87360 100644
+--- a/vita3k/ngs/src/scheduler.cpp
++++ b/vita3k/ngs/src/scheduler.cpp
+@@ -61,6 +61,7 @@ void VoiceScheduler::deque_insert(const MemState &mem, Voice *voice) {
+ }
+ 
+ bool VoiceScheduler::play(const MemState &mem, Voice *voice) {
++    const std::lock_guard<std::recursive_mutex> guard(mutex);
+     if (voice->state != VOICE_STATE_AVAILABLE)
+         return false;
+ 
+@@ -75,11 +76,12 @@ bool VoiceScheduler::play(const MemState &mem, Voice *voice) {
+ }
+ 
+ bool VoiceScheduler::pause(const MemState &mem, Voice *voice) {
++    const std::lock_guard<std::recursive_mutex> guard(mutex);
+     if (!voice->is_paused) {
+         voice->is_paused = true;
+ 
+-        // Remove from the list
+-        if (voice->state == VOICE_STATE_ACTIVE || voice->state == VOICE_STATE_FINALIZING)
++        // Remove from the list, a keyed off voice stays so that the next update ends it
++        if (voice->state == VOICE_STATE_ACTIVE)
+             deque_voice(voice);
+         return true;
+     }
+@@ -88,34 +90,42 @@ bool VoiceScheduler::pause(const MemState &mem, Voice *voice) {
+ }
+ 
+ bool VoiceScheduler::resume(const MemState &mem, Voice *voice) {
++    const std::lock_guard<std::recursive_mutex> guard(mutex);
+     if (!voice->is_paused) {
+         return false;
+     }
+ 
+     voice->is_paused = false;
+ 
+-    if (voice->state == VOICE_STATE_ACTIVE || voice->state == VOICE_STATE_FINALIZING)
++    if (voice->state == VOICE_STATE_ACTIVE)
+         deque_insert(mem, voice);
+ 
+     return true;
+ }
+ 
+ bool VoiceScheduler::stop(const MemState &mem, Voice *voice) {
++    const std::lock_guard<std::recursive_mutex> guard(mutex);
+     if (voice->state != VOICE_STATE_ACTIVE && voice->state != VOICE_STATE_FINALIZING)
+         return false;
+ 
++    voice->is_keyed_off = false;
+     voice->transition(mem, VOICE_STATE_AVAILABLE);
+-    if (!voice->is_paused)
+-        deque_voice(voice);
++    deque_voice(voice);
++
++    voice->is_paused = false;
+ 
+     return true;
+ }
+ 
+ bool VoiceScheduler::off(const MemState &mem, Voice *voice) {
++    const std::lock_guard<std::recursive_mutex> guard(mutex);
+     if (voice->state != VOICE_STATE_ACTIVE)
+         return false;
+ 
++    voice->is_keyed_off = true;
+     voice->transition(mem, VOICE_STATE_FINALIZING);
++    if (voice->is_paused)
++        deque_insert(mem, voice);
+ 
+     return true;
+ }
+@@ -137,10 +147,11 @@ void VoiceScheduler::update(KernelState &kern, const MemState &mem, const SceUID
+         std::unique_lock<std::mutex> voice_lock(*voice->voice_mutex);
+         memset(voice->products, 0, sizeof(voice->products));
+ 
+-        bool finished = false;
++        const bool keyed_off = voice->state == VOICE_STATE_FINALIZING;
++        bool finished = keyed_off;
+         uint32_t finished_module = 0;
+ 
+-        for (size_t i = 0; i < voice->rack->modules.size(); i++) {
++        for (size_t i = 0; !keyed_off && i < voice->rack->modules.size(); i++) {
+             if (voice->rack->modules[i]) {
+                 if (voice->rack->modules[i]->process(kern, mem, thread_id, voice->datas[i], scheduler_lock, voice_lock)) {
+                     finished = true;

@@ -1,0 +1,68 @@
+name: vita3k-4074-ngs-build
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      VCPKG_ROOT: /usr/local/share/vcpkg
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.vcpkg-binary-cache
+
+    steps:
+      - name: Checkout Vita3K 4074
+        uses: actions/checkout@v7
+        with:
+          repository: Vita3K/Vita3K
+          ref: 496939b602703951277263c7b3e60a9ae36879c1
+          fetch-depth: 0
+          submodules: recursive
+          path: src
+
+      - name: Checkout build scripts
+        uses: actions/checkout@v7
+        with:
+          path: ci-files
+          fetch-depth: 1
+
+      - name: Apply NGS backport
+        working-directory: src
+        run: |
+          git apply --verbose ../ci-files/ngs_4074_backport.diff
+          git status --short
+
+      - name: Restore vcpkg binary cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: vcpkg-bincache-android-4074-${{ hashFiles('src/vcpkg.json', 'src/CMakeLists.txt', 'src/cmake/**', 'src/.ci/**', 'src/android/app/build.gradle') }}
+          restore-keys: vcpkg-bincache-android-4074-
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK tools
+        uses: android-actions/setup-android@v4
+
+      - name: Set up Android build environment
+        working-directory: src
+        run: |
+          mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
+          bash ./.ci/setup-android.sh
+
+      - name: Build Android target
+        working-directory: src
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_HOME }}
+        run: bash ./.ci/build-android.sh ../artifacts
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: vita3k-4074-ngs-app
+          path: artifacts/app.apk
