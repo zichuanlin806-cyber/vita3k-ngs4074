@@ -45,6 +45,12 @@ jobs:
           git apply --verbose ../ci-files/audiodec_4074.diff
           git status --short
 
+      - name: Apply Plus audio patch
+        working-directory: src
+        run: |
+          git apply --verbose ../ci-files/plus_audio_4074.diff
+          git status --short
+
       - name: Restore vcpkg binary cache
         uses: actions/cache@v6
         with:
@@ -76,5 +82,5 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v7
         with:
-          name: vita3k-4074-ngs-kernel-audiodec-app
+          name: vita3k-4074-ngs-kernel-audiodec-plus-app
           path: artifacts/app.apk

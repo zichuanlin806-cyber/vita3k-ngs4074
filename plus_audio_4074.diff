@@ -1,0 +1,220 @@
+diff --git a/vita3k/audio/include/audio/impl/sdl_audio.h b/vita3k/audio/include/audio/impl/sdl_audio.h
+index 9fddef4..b05d777 100644
+--- a/vita3k/audio/include/audio/impl/sdl_audio.h
++++ b/vita3k/audio/include/audio/impl/sdl_audio.h
+@@ -50,6 +50,8 @@ struct SDLAudioOutPort : public AudioOutPort {
+     SDLAudioAdapter &adapter;
+     std::mutex mutex;
+     std::condition_variable cond_var;
++    std::atomic<uint32_t> pull_seq{ 0 };
++    std::atomic<uint64_t> play_end_us{ 0 };
+     SDLAudioOutPort(AudioStreamPtr stream, AudioAdapter &adapter)
+         : stream(std::move(stream))
+         , adapter(dynamic_cast<SDLAudioAdapter &>(adapter)) {}
+diff --git a/vita3k/audio/include/audio/state.h b/vita3k/audio/include/audio/state.h
+index 6b41061..8d9ab0c 100644
+--- a/vita3k/audio/include/audio/state.h
++++ b/vita3k/audio/include/audio/state.h
+@@ -29,6 +29,9 @@
+ #define SCE_AUDIO_OUT_MAX_VOL 32768 //!< Maximum output port volume
+ #define SCE_AUDIO_VOLUME_0DB SCE_AUDIO_OUT_MAX_VOL //!< Maximum output port volume
+ 
++// keep at least this much audio queued on the host so a late guest audio thread does not reach the device
++constexpr int AUDIO_MIN_QUEUE_MS = 40;
++
+ struct AudioOutPort {
+     virtual ~AudioOutPort() = default;
+ 
+@@ -43,8 +46,6 @@ struct AudioOutPort {
+     int len_bytes = 0;
+     // number of microseconds a buffer lasts for
+     uint64_t len_microseconds = 0;
+-    // last time sceAudioOutOutput was called with this port (timestamp in microseconds)
+-    uint64_t last_output = 0;
+ 
+     // current config
+     int type = 0;
+diff --git a/vita3k/audio/src/audio.cpp b/vita3k/audio/src/audio.cpp
+index 3a65f6d..7a033e2 100644
+--- a/vita3k/audio/src/audio.cpp
++++ b/vita3k/audio/src/audio.cpp
+@@ -96,25 +96,6 @@ void AudioState::audio_output(AudioOutPort &out_port, const void *buffer) {
+         return;
+ 
+     adapter->audio_output(out_port, buffer);
+-
+-    if (out_port.stopping)
+-        return;
+-
+-    uint64_t now = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+-    uint64_t diff = now - out_port.last_output;
+-    uint64_t to_wait = out_port.len_microseconds - diff;
+-    if (diff < out_port.len_microseconds && to_wait > 1000) {
+-        // This is what we should be waiting to be perfectly accurate
+-        // However, doing so would cause the host audio buffer to often lack samples to output
+-        // This is because the PS Vita and the host audio parameters do not match exactly
+-        // So instead only wait 50% of the time
+-        // also don't sleep for less than 0.5 ms
+-        to_wait /= 2;
+-        std::this_thread::sleep_for(std::chrono::microseconds(to_wait));
+-        out_port.last_output = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+-    } else {
+-        out_port.last_output = now;
+-    }
+ }
+ 
+ void AudioState::set_volume(AudioOutPort &out_port, float volume) {
+diff --git a/vita3k/audio/src/impl/cubeb_audio.cpp b/vita3k/audio/src/impl/cubeb_audio.cpp
+index 359977b..e8f3489 100644
+--- a/vita3k/audio/src/impl/cubeb_audio.cpp
++++ b/vita3k/audio/src/impl/cubeb_audio.cpp
+@@ -18,6 +18,9 @@
+ #include "audio/impl/cubeb_audio.h"
+ #include "util/log.h"
+ 
++#include <algorithm>
++#include <cstring>
++
+ static long impl_cubeb_audio_callback(cubeb_stream *stream, void *user_data, const void *input, void *output, long nframes) {
+     assert(user_data != nullptr);
+     assert(stream != nullptr);
+@@ -51,6 +54,10 @@ static long impl_cubeb_audio_callback(cubeb_stream *stream, void *user_data, con
+         bytes_given += bytes_to_copy;
+     }
+ 
++    // ran dry so play silence instead of whatever the device buffer held before
++    if (bytes_given < bytes_to_give)
++        memset(&output_buffer[bytes_given], 0, bytes_to_give - bytes_given);
++
+     return nframes;
+ }
+ 
+@@ -106,8 +113,10 @@ AudioOutPortPtr CubebAudioAdapter::open_port(int nb_channels, int freq, int nb_s
+ 
+     port->len_bytes = nb_sample * nb_channels * sizeof(uint16_t);
+ 
+-    // allocate enough buffers to be able to satisfy a callback (+1 to make sure one buffer can be ready)
+-    const int nb_buffers = (latency + nb_sample - 1) / nb_sample + 1;
++    // allocate enough buffers to satisfy a callback and to hold AUDIO_MIN_QUEUE_MS (+1 to make sure one buffer can be ready)
++    const uint32_t sample_count = static_cast<uint32_t>(nb_sample);
++    const uint32_t min_queue_frames = static_cast<uint32_t>(freq) * AUDIO_MIN_QUEUE_MS / 1000;
++    const int nb_buffers = static_cast<int>(std::max((latency + sample_count - 1) / sample_count, (min_queue_frames + sample_count - 1) / sample_count)) + 1;
+     port->audio_buffers.resize(nb_buffers);
+     for (AudioBuffer &audio_buffer : port->audio_buffers) {
+         // initialize all the buffers
+diff --git a/vita3k/audio/src/impl/sdl_audio.cpp b/vita3k/audio/src/impl/sdl_audio.cpp
+index 55d0639..7b96f32 100644
+--- a/vita3k/audio/src/impl/sdl_audio.cpp
++++ b/vita3k/audio/src/impl/sdl_audio.cpp
+@@ -20,6 +20,9 @@
+ #include <SDL3/SDL_audio.h>
+ #include <SDL3/SDL_hints.h>
+ 
++#include <algorithm>
++#include <chrono>
++
+ #define SDL_CHECK_EXT(condition, ret)                         \
+     do {                                                      \
+         if (!(condition)) {                                   \
+@@ -32,18 +35,29 @@
+ #define SDL_CHECK_VOID(f_call) SDL_CHECK_EXT(f_call, )
+ #define SDL_CHECK_NEG(f_call) SDL_CHECK_EXT((f_call) >= 0, {})
+ 
+-static int get_threshold_samples(const int device_buffer_samples) {
+-    return 4 * device_buffer_samples;
++// SDL pulls whole device buffers, so keep enough queued that a pull still leaves two behind it
++static int get_threshold_samples(const int device_buffer_samples, const int device_freq) {
++    return std::max(3 * device_buffer_samples, AUDIO_MIN_QUEUE_MS * device_freq / 1000);
++}
++
++static uint64_t steady_now_us() {
++    return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+ }
+ 
+ void SDLCALL SDLAudioAdapter::thread_wakeup_callback(void *userdata, SDL_AudioStream *stream, int additional_amount, int total_amount) {
+     assert(userdata != nullptr);
+     assert(stream != nullptr);
+     SDLAudioOutPort *port = static_cast<SDLAudioOutPort *>(userdata);
+-    const int samples_available = port->adapter.get_rest_sample(*port);
+-    if (samples_available < get_threshold_samples(port->adapter.device_buffer_samples) || additional_amount > 0) {
+-        port->cond_var.notify_one();
++    const uint64_t now_us = steady_now_us();
++    const uint64_t pull_us = static_cast<uint64_t>(port->adapter.device_buffer_samples) * 1000000 / std::max(port->adapter.dst_spec.freq, 1);
++    const uint64_t play_end = std::max(port->play_end_us.load(std::memory_order_relaxed), now_us) + pull_us;
++    port->play_end_us.store(std::min(play_end, now_us + 2 * pull_us), std::memory_order_relaxed);
++    // every pull takes data out of the stream: let the producer re-check the queue now rather than at its timeout
++    port->pull_seq.fetch_add(1, std::memory_order_release);
++    {
++        std::lock_guard<std::mutex> lock(port->mutex);
+     }
++    port->cond_var.notify_one();
+ }
+ 
+ SDLAudioAdapter::SDLAudioAdapter(AudioState &audio_state)
+@@ -56,11 +70,23 @@ SDLAudioAdapter::~SDLAudioAdapter() {
+ }
+ 
+ bool SDLAudioAdapter::init() {
++#ifdef __ANDROID__
++    SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "512");
++    SDL_SetHint(SDL_HINT_ANDROID_LOW_LATENCY_AUDIO, "1");
++    // SDL's AAudio device advertises its 44.1 kHz default, so ask for the Vita's 48 kHz explicitly
++    const SDL_AudioSpec spec = {
++        .format = SDL_AUDIO_S16LE,
++        .channels = 2,
++        .freq = 48000
++    };
++    device_id = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec);
++#else
+     // SDL3 default is 1024 sample frames for 48kHz audio, which is higher than cubeb.
+     // Request smaller device buffer for lower latency callbacks.
+     // 512 sample frames = 2048 bytes for stereo 16-bit, matching cubeb's callback size.
+     SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "512");
+     device_id = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, nullptr);
++#endif
+     SDL_CHECK_EXT(device_id > 0, false);
+     return true;
+ }
+@@ -97,12 +123,23 @@ void SDLAudioAdapter::audio_output(AudioOutPort &out_port, const void *buffer) {
+ 
+     //  Put audio to the port's stream and see how much is left to play.
+     SDLAudioOutPort &port = static_cast<SDLAudioOutPort &>(out_port);
+-    // If there's lots of audio left to play, stop this thread.
+-    // The audio callback will wake it up later when it's running out of data.
+-    const int samples_available = get_rest_sample(port);
+-    if (samples_available > get_threshold_samples(device_buffer_samples)) {
++    const int threshold = get_threshold_samples(device_buffer_samples, dst_spec.freq);
++    const uint64_t deadline = steady_now_us() + port.len_microseconds * 2;
++    for (;;) {
++        const uint32_t seen_pulls = port.pull_seq.load(std::memory_order_acquire);
++        const int queued = get_rest_sample(port);
++        const uint64_t now = steady_now_us();
++        const uint64_t play_end = port.play_end_us.load(std::memory_order_relaxed);
++        const int unplayed = (play_end > now && dst_spec.freq > 0) ? static_cast<int>((play_end - now) * dst_spec.freq / 1000000) : 0;
++        if (queued + unplayed <= threshold || now >= deadline)
++            break;
++        uint64_t wait_us = deadline - now;
++        if (queued <= threshold)
++            wait_us = std::min<uint64_t>(wait_us, static_cast<uint64_t>(queued + unplayed - threshold) * 1000000 / dst_spec.freq + 1);
+         std::unique_lock<std::mutex> lock(port.mutex);
+-        port.cond_var.wait_for(lock, std::chrono::microseconds(port.len_microseconds * 2));
++        port.cond_var.wait_for(lock, std::chrono::microseconds(wait_us), [&] {
++            return port.pull_seq.load(std::memory_order_relaxed) != seen_pulls || out_port.stopping;
++        });
+         if (out_port.stopping)
+             return;
+     }
+@@ -117,8 +154,11 @@ int SDLAudioAdapter::get_rest_sample(AudioOutPort &out_port) {
+     auto &port = static_cast<SDLAudioOutPort &>(out_port);
+     const int bytes_available = SDL_GetAudioStreamAvailable(port.stream.get());
+     SDL_CHECK_NEG(bytes_available);
+-    // we have the number of bytes left, we can convert it back to the number of samples left
+-    return bytes_available / SDL_AUDIO_FRAMESIZE(dst_spec);
++    SDL_AudioSpec out_spec;
++    if (!SDL_GetAudioStreamFormat(port.stream.get(), nullptr, &out_spec))
++        out_spec = dst_spec;
++    const int frame_size = SDL_AUDIO_FRAMESIZE(out_spec);
++    return frame_size > 0 ? bytes_available / frame_size : 0;
+ }
+ 
+ void SDLAudioAdapter::wake_all_ports() {
