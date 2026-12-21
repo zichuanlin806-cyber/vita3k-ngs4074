@@ -1,5 +1,5 @@
 diff --git a/android/app/build.gradle b/android/app/build.gradle
-index 892cf00..372e1c3 100644
+index 892cf00..efe6bf9 100644
 --- a/android/app/build.gradle
 +++ b/android/app/build.gradle
 @@ -19,11 +19,11 @@ android {
@@ -12,8 +12,8 @@ index 892cf00..372e1c3 100644
  		targetSdk = 35
 -		versionCode = 21
 -		versionName = "0.2.1"
-+		versionCode = 242
-+		versionName = "2.7.0"
++		versionCode = 243
++		versionName = "2.7.1"
  
  		ndk {
  			abiFilters "arm64-v8a", "x86_64"
@@ -343,18 +343,19 @@ index 0000000..77af0d0
 +    }
 +}
 diff --git a/android/app/src/main/java/org/vita3k/emulator/MainActivity.kt b/android/app/src/main/java/org/vita3k/emulator/MainActivity.kt
-index 6eef2f5..d14cf17 100644
+index 6eef2f5..43feab3 100644
 --- a/android/app/src/main/java/org/vita3k/emulator/MainActivity.kt
 +++ b/android/app/src/main/java/org/vita3k/emulator/MainActivity.kt
-@@ -101,6 +101,7 @@ class MainActivity : AppCompatActivity() {
+@@ -101,6 +101,8 @@ class MainActivity : AppCompatActivity() {
      override fun onCreate(savedInstanceState: Bundle?) {
          super.onCreate(savedInstanceState)
  
 +        DataPack.ensure(this)
++        AppStorage.setInitialSetupCompleted(this, true)
          prepareFrontendRuntime()
          setTheme(R.style.Theme_Vita3K)
  
-@@ -118,6 +119,14 @@ class MainActivity : AppCompatActivity() {
+@@ -118,6 +120,14 @@ class MainActivity : AppCompatActivity() {
                  )
              }
          }
@@ -369,7 +370,7 @@ index 6eef2f5..d14cf17 100644
      }
  
      fun requestStorageFolderChange(onResult: (String?) -> Unit) {
-@@ -245,4 +254,8 @@ class MainActivity : AppCompatActivity() {
+@@ -245,4 +255,8 @@ class MainActivity : AppCompatActivity() {
      private fun prepareFrontendRuntime() {
          NativeLib.prepareFrontend()
      }
