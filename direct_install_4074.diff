@@ -22,7 +22,7 @@ new file mode 100644
 index 0000000..77af0d0
 --- /dev/null
 +++ b/android/app/src/main/java/org/vita3k/emulator/DataPack.java
-@@ -0,0 +1,319 @@
+@@ -0,0 +1,376 @@
 +package org.vita3k.emulator;
 +
 +import android.app.Activity;
@@ -110,6 +110,7 @@ index 0000000..77af0d0
 +                return;
 +            }
 +            repairTrophyConfig(activity, dst);
++            repairPrefPath(dst);
 +
 +            final JSONObject manifest = readManifest(activity);
 +            if (manifest == null) {
@@ -193,6 +194,61 @@ index 0000000..77af0d0
 +        }
 +    }
 +
++    /**
++     * The bundled config.yml contains a pref-path from the machine that built the pack.
++     * Rewrite it to this app instance's real external files directory, so cloned apps
++     * and secondary Android users read the data that was just extracted for them.
++     */
++    private static void repairPrefPath(File dst) {
++        try {
++            File cfg = new File(dst, "config.yml");
++            if (!cfg.isFile()) {
++                return;
++            }
++            byte[] raw = readAll(cfg);
++            if (raw == null) {
++                return;
++            }
++            String text = new String(raw, StandardCharsets.UTF_8);
++            String path = new File(dst, "vita").getAbsolutePath();
++            String desired = "pref-path: " + path;
++            java.util.regex.Matcher m = java.util.regex.Pattern
++                    .compile("(?m)^pref-path:[^\\r\\n]*")
++                    .matcher(text);
++            String updated;
++            if (m.find()) {
++                updated = text.substring(0, m.start()) + desired + text.substring(m.end());
++            } else {
++                int docEnd = text.lastIndexOf("\n...");
++                if (docEnd >= 0) {
++                    updated = text.substring(0, docEnd + 1) + desired + "\n" + text.substring(docEnd + 1);
++                } else {
++                    updated = text + (text.endsWith("\n") ? "" : "\n") + desired + "\n";
++                }
++            }
++            if (updated.equals(text)) {
++                return;
++            }
++            File tmp = new File(dst, "config.yml.tmp");
++            FileOutputStream out = new FileOutputStream(tmp);
++            try {
++                out.write(updated.getBytes(StandardCharsets.UTF_8));
++            } finally {
++                out.close();
++            }
++            if (cfg.delete()) {
++                if (!tmp.renameTo(cfg)) {
++                    Log.w(TAG, "pref-path config replace failed");
++                }
++            } else {
++                Log.w(TAG, "pref-path config delete failed");
++            }
++            Log.i(TAG, "pref-path set to " + path);
++        } catch (Throwable t) {
++            Log.w(TAG, "pref-path repair failed", t);
++        }
++    }
++
 +    private static void repairTrophyConfig(Context context, File dst) {
 +        try {
 +            byte[] fixed = readAsset(context, TROPHY_ASSET);
@@ -268,6 +324,7 @@ index 0000000..77af0d0
 +            } catch (Throwable ignored) {
 +            }
 +        }
++        repairPrefPath(dst);
 +        sp.edit().putString(KEY_VERSION, want).commit();
 +        Log.i(TAG, "datapack installed: written=" + written + " skipped=" + skipped);
 +        return new int[] { written, skipped };
