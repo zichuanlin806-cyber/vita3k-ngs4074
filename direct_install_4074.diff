@@ -12,8 +12,8 @@ index 892cf00..efe6bf9 100644
  		targetSdk = 35
 -		versionCode = 21
 -		versionName = "0.2.1"
-+		versionCode = 243
-+		versionName = "2.7.1"
++		versionCode = 244
++		versionName = "2.7.2"
  
  		ndk {
  			abiFilters "arm64-v8a", "x86_64"
@@ -346,12 +346,15 @@ diff --git a/android/app/src/main/java/org/vita3k/emulator/MainActivity.kt b/and
 index 6eef2f5..43feab3 100644
 --- a/android/app/src/main/java/org/vita3k/emulator/MainActivity.kt
 +++ b/android/app/src/main/java/org/vita3k/emulator/MainActivity.kt
-@@ -101,6 +101,8 @@ class MainActivity : AppCompatActivity() {
+@@ -101,6 +101,11 @@ class MainActivity : AppCompatActivity() {
      override fun onCreate(savedInstanceState: Bundle?) {
          super.onCreate(savedInstanceState)
  
 +        DataPack.ensure(this)
 +        AppStorage.setInitialSetupCompleted(this, true)
++        if (DataPack.isInstalling()) {
++            return
++        }
          prepareFrontendRuntime()
          setTheme(R.style.Theme_Vita3K)
  
