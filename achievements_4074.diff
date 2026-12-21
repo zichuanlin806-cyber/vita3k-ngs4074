@@ -51,6 +51,107 @@ index 8aa0777..8f915ea 100644
      @Override
      public void onWindowFocusChanged(boolean hasFocus) {
          super.onWindowFocusChanged(hasFocus);
+diff --git a/android/app/src/main/java/org/vita3k/emulator/trophies/domain/model/TrophyModels.kt b/android/app/src/main/java/org/vita3k/emulator/trophies/domain/model/TrophyModels.kt
+index 91f95ef..cb6f47e 100644
+--- a/android/app/src/main/java/org/vita3k/emulator/trophies/domain/model/TrophyModels.kt
++++ b/android/app/src/main/java/org/vita3k/emulator/trophies/domain/model/TrophyModels.kt
+@@ -21,7 +21,7 @@ internal enum class TrophyEarnedFilter {
+ 
+ internal data class TrophyFilter(
+     val earnedFilter: TrophyEarnedFilter = TrophyEarnedFilter.ALL,
+-    val showHiddenLocked: Boolean = false,
++    val showHiddenLocked: Boolean = true,
+     val includedGrades: Set<TrophyGrade> = setOf(
+         TrophyGrade.BRONZE,
+         TrophyGrade.SILVER,
+diff --git a/android/app/src/main/java/org/vita3k/emulator/trophies/ui/screen/TrophyBrowserComponents.kt b/android/app/src/main/java/org/vita3k/emulator/trophies/ui/screen/TrophyBrowserComponents.kt
+index 2a23b87..4679242 100644
+--- a/android/app/src/main/java/org/vita3k/emulator/trophies/ui/screen/TrophyBrowserComponents.kt
++++ b/android/app/src/main/java/org/vita3k/emulator/trophies/ui/screen/TrophyBrowserComponents.kt
+@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
+ import androidx.compose.foundation.shape.RoundedCornerShape
+ import androidx.compose.material3.Text
+ import androidx.compose.runtime.Composable
++import androidx.compose.runtime.remember
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.draw.clip
+@@ -35,6 +36,8 @@ import androidx.compose.ui.geometry.Offset
+ import androidx.compose.ui.geometry.Size
+ import androidx.compose.ui.graphics.Brush
+ import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.ColorFilter
++import androidx.compose.ui.graphics.ColorMatrix
+ import androidx.compose.ui.layout.ContentScale
+ import androidx.compose.ui.res.stringResource
+ import androidx.compose.ui.text.font.FontWeight
+@@ -130,8 +133,8 @@ internal fun TrophyAchievementBand(
+     onClick: () -> Unit,
+     modifier: Modifier = Modifier
+ ) {
+-    val title = if (trophy.isHiddenLocked) stringResource(R.string.trophy_hidden_title) else trophy.name
+-    val detail = if (trophy.isHiddenLocked) stringResource(R.string.trophy_hidden_detail) else trophy.detail
++    val title = trophy.name
++    val detail = trophy.detail
+ 
+     TrophyGlassBand(
+         modifier = modifier
+@@ -155,7 +158,7 @@ internal fun TrophyAchievementBand(
+                 iconPath = trophy.iconPath,
+                 contentDescription = title,
+                 modifier = Modifier.fillMaxHeight(),
+-                hidden = trophy.isHiddenLocked,
++                hidden = false,
+                 grade = trophy.grade,
+                 earned = trophy.earned
+             )
+@@ -173,10 +176,24 @@ internal fun TrophyAchievementBand(
+                     )
+                     Text(
+                         text = title,
+-                        color = TrophyColors.TextPrimary,
++                        color = if (trophy.earned) TrophyColors.TextPrimary else TrophyColors.TextSecondary,
+                         fontWeight = FontWeight.SemiBold,
+                         maxLines = 1,
+-                        overflow = TextOverflow.Ellipsis
++                        overflow = TextOverflow.Ellipsis,
++                        modifier = Modifier.weight(1f)
++                    )
++                    Text(
++                        text = stringResource(
++                            if (trophy.earned) {
++                                R.string.trophy_filter_earned
++                            } else {
++                                R.string.trophy_filter_locked
++                            }
++                        ),
++                        color = if (trophy.earned) TrophyColors.Earned else TrophyColors.TextMuted,
++                        fontSize = 11.sp,
++                        fontWeight = FontWeight.Medium,
++                        maxLines = 1
+                     )
+                 }
+                 Text(
+@@ -545,6 +562,9 @@ private fun TrophyAchievementArtworkBand(
+         contentAlignment = Alignment.Center
+     ) {
+         val artworkWidth = maxHeight
++        val lockedColorFilter = remember {
++            ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
++        }
+         Box(
+             modifier = Modifier
+                 .fillMaxHeight()
+@@ -557,7 +577,8 @@ private fun TrophyAchievementArtworkBand(
+                     contentDescription = contentDescription,
+                     contentScale = ContentScale.Fit,
+                     modifier = Modifier.fillMaxSize(),
+-                    alpha = if (hidden || !earned) 0.5f else 1f
++                    alpha = if (earned) 1f else 0.55f,
++                    colorFilter = if (earned) null else lockedColorFilter
+                 )
+             } else {
+                 TrophyCupSilhouette(
 diff --git a/android/app/src/main/java/org/vita3k/emulator/trophies/ui/screen/TrophyBrowserRoute.kt b/android/app/src/main/java/org/vita3k/emulator/trophies/ui/screen/TrophyBrowserRoute.kt
 index 6c15cc5..c55a0e1 100644
 --- a/android/app/src/main/java/org/vita3k/emulator/trophies/ui/screen/TrophyBrowserRoute.kt
@@ -96,8 +197,50 @@ index 6c15cc5..c55a0e1 100644
                  onBackFromDetail = ::backFromDetail
              )
  
+diff --git a/android/app/src/main/java/org/vita3k/emulator/trophies/ui/screen/TrophyDetailPane.kt b/android/app/src/main/java/org/vita3k/emulator/trophies/ui/screen/TrophyDetailPane.kt
+index ddf41d1..0d89653 100644
+--- a/android/app/src/main/java/org/vita3k/emulator/trophies/ui/screen/TrophyDetailPane.kt
++++ b/android/app/src/main/java/org/vita3k/emulator/trophies/ui/screen/TrophyDetailPane.kt
+@@ -69,8 +69,8 @@ internal fun TrophyDetailPane(
+ 
+         else -> {
+             val trophy = state.trophy
+-            val title = if (trophy.isHiddenLocked) stringResource(R.string.trophy_hidden_title) else trophy.name
+-            val detail = if (trophy.isHiddenLocked) stringResource(R.string.trophy_hidden_detail) else trophy.detail
++            val title = trophy.name
++            val detail = trophy.detail
+ 
+             Box(
+                 modifier = Modifier
+@@ -95,7 +95,7 @@ internal fun TrophyDetailPane(
+                         TrophyDetailIcon(
+                             title = title,
+                             iconPath = trophy.iconPath,
+-                            hidden = trophy.isHiddenLocked,
++                            hidden = false,
+                             grade = trophy.grade,
+                             earned = trophy.earned,
+                             modifier = Modifier.size(TrophyBrowserDetailIconSize)
+@@ -132,10 +132,14 @@ internal fun TrophyDetailPane(
+                         label = stringResource(R.string.trophy_detail_earned_label)
+                     ) {
+                         Text(
+-                            text = formatTrophyBrowserEarnedText(
+-                                trophy.timestampSec,
++                            text = if (trophy.earned) {
++                                formatTrophyBrowserEarnedText(
++                                    trophy.timestampSec,
++                                    stringResource(R.string.trophy_filter_earned)
++                                )
++                            } else {
+                                 stringResource(R.string.trophy_not_yet_earned)
+-                            ),
++                            },
+                             color = TrophyColors.TextPrimary
+                         )
+                     }
 diff --git a/android/app/src/main/java/org/vita3k/emulator/trophies/ui/viewmodel/TrophyViewerViewModel.kt b/android/app/src/main/java/org/vita3k/emulator/trophies/ui/viewmodel/TrophyViewerViewModel.kt
-index d2828aa..c09f3a0 100644
+index d2828aa..f20544f 100644
 --- a/android/app/src/main/java/org/vita3k/emulator/trophies/ui/viewmodel/TrophyViewerViewModel.kt
 +++ b/android/app/src/main/java/org/vita3k/emulator/trophies/ui/viewmodel/TrophyViewerViewModel.kt
 @@ -40,6 +40,10 @@ internal class TrophyViewerViewModel(
@@ -120,7 +263,53 @@ index d2828aa..c09f3a0 100644
                  detailState = TrophyDetailScreenState()
              )
          }
-@@ -369,6 +373,14 @@ internal class TrophyViewerViewModel(
+@@ -288,7 +292,7 @@ internal class TrophyViewerViewModel(
+         val earnedFilter = savedStateHandle.get<String>(KEY_FILTER_EARNED)
+             ?.let(::trophyEarnedFilterFromName)
+             ?: TrophyFilter().earnedFilter
+-        val showHiddenLocked = savedStateHandle.get<Boolean>(KEY_FILTER_SHOW_HIDDEN_LOCKED) ?: false
++        val showHiddenLocked = savedStateHandle.get<Boolean>(KEY_FILTER_SHOW_HIDDEN_LOCKED) ?: true
+         val includedGrades = savedStateHandle.get<ArrayList<String>>(KEY_FILTER_INCLUDED_GRADES)
+             ?.mapNotNull(::trophyGradeFromName)
+             ?.toSet()
+@@ -336,19 +340,24 @@ internal class TrophyViewerViewModel(
+         trophies: List<TrophyItem>,
+         filter: TrophyFilter
+     ): List<TrophyItem> {
+-        return trophies.filter { trophy ->
+-            if (trophy.grade !in filter.includedGrades) {
+-                return@filter false
+-            }
+-            if (!filter.showHiddenLocked && trophy.isHiddenLocked) {
+-                return@filter false
+-            }
+-            when (filter.earnedFilter) {
+-                TrophyEarnedFilter.ALL -> true
+-                TrophyEarnedFilter.EARNED -> trophy.earned
+-                TrophyEarnedFilter.NOT_EARNED -> !trophy.earned
++        return trophies
++            .filter { trophy ->
++                if (trophy.grade !in filter.includedGrades) {
++                    return@filter false
++                }
++                if (!filter.showHiddenLocked && trophy.isHiddenLocked) {
++                    return@filter false
++                }
++                when (filter.earnedFilter) {
++                    TrophyEarnedFilter.ALL -> true
++                    TrophyEarnedFilter.EARNED -> trophy.earned
++                    TrophyEarnedFilter.NOT_EARNED -> !trophy.earned
++                }
+             }
+-        }
++            .sortedWith(
++                compareByDescending<TrophyItem> { it.earned }
++                    .thenBy { it.trophyId }
++            )
+     }
+ 
+     companion object {
+@@ -369,6 +378,14 @@ internal class TrophyViewerViewModel(
                  )
              }
          }

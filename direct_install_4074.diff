@@ -1,5 +1,5 @@
 diff --git a/android/app/build.gradle b/android/app/build.gradle
-index 892cf00..13fddef 100644
+index 892cf00..8c7cb1f 100644
 --- a/android/app/build.gradle
 +++ b/android/app/build.gradle
 @@ -19,11 +19,11 @@ android {
@@ -12,8 +12,8 @@ index 892cf00..13fddef 100644
  		targetSdk = 35
 -		versionCode = 21
 -		versionName = "0.2.1"
-+		versionCode = 240
-+		versionName = "2.6.3.6"
++		versionCode = 241
++		versionName = "2.6.3.7"
  
  		ndk {
  			abiFilters "arm64-v8a", "x86_64"
