@@ -12,26 +12,37 @@ index 892cf00..efe6bf9 100644
  		targetSdk = 35
 -		versionCode = 21
 -		versionName = "0.2.1"
-+		versionCode = 244
-+		versionName = "2.7.2"
++		versionCode = 245
++		versionName = "2.7.3"
  
  		ndk {
  			abiFilters "arm64-v8a", "x86_64"
 diff --git a/android/app/src/main/java/org/vita3k/emulator/DataPack.java b/android/app/src/main/java/org/vita3k/emulator/DataPack.java
 new file mode 100644
-index 0000000..77af0d0
 --- /dev/null
 +++ b/android/app/src/main/java/org/vita3k/emulator/DataPack.java
-@@ -0,0 +1,376 @@
+@@ -0,0 +1,508 @@
 +package org.vita3k.emulator;
 +
 +import android.app.Activity;
-+import android.app.AlertDialog;
 +import android.content.Context;
++import android.content.Intent;
 +import android.content.SharedPreferences;
++import android.content.res.ColorStateList;
++import android.graphics.Color;
++import android.graphics.Typeface;
 +import android.os.Handler;
 +import android.os.Looper;
 +import android.util.Log;
++import android.util.TypedValue;
++import android.view.Gravity;
++import android.view.View;
++import android.view.ViewGroup;
++import android.widget.FrameLayout;
++import android.widget.ImageView;
++import android.widget.LinearLayout;
++import android.widget.ProgressBar;
++import android.widget.TextView;
 +import android.widget.Toast;
 +
 +import org.json.JSONObject;
@@ -66,7 +77,11 @@ index 0000000..77af0d0
 +    private static final String TROPHY_ASSET = "trophy_fix/TROP.SFM";
 +    private static final String TROPHY_PATH = "vita/ux0/user/00/trophy/conf/NPWR06898_00/TROP.SFM";
 +    private static final int BUF = 1 << 16;
++    private static final int PROGRESS_STRIDE = 8;
 +    private static volatile boolean installing = false;
++    private static java.lang.ref.WeakReference<ProgressBar> loadingProgress;
++    private static java.lang.ref.WeakReference<TextView> loadingStatus;
++    private static java.lang.ref.WeakReference<Activity> loadingActivity;
 +
 +    private DataPack() {
 +    }
@@ -130,53 +145,63 @@ index 0000000..77af0d0
 +            installing = true;
 +
 +            final Context app = activity.getApplicationContext();
-+            AlertDialog dialog = null;
-+            try {
-+                dialog = new AlertDialog.Builder(activity)
-+                        .setTitle("Installing game data")
-+                        .setMessage("Extracting bundled game data for first launch. This takes about one minute.\nPlease keep the app open; the game will start automatically when this finishes.")
-+                        .setCancelable(false)
-+                        .create();
-+                dialog.setCanceledOnTouchOutside(false);
-+                dialog.show();
-+            } catch (Throwable t) {
-+                Log.w(TAG, "progress dialog unavailable", t);
-+                toast(app, "Installing game data, please wait...");
-+            }
-+
-+            final AlertDialog progress = dialog;
++            final int totalFiles = manifest.optInt("fileCount", 0);
 +            final Handler ui = new Handler(Looper.getMainLooper());
++            final InstallProgress progress = new InstallProgress() {
++                @Override
++                public void onProgress(final int done, final int total) {
++                    ui.post(new Runnable() {
++                        @Override
++                        public void run() {
++                            setLoadingProgress(total > 0 ? Math.min(100, done * 100 / total) : 0);
++                        }
++                    });
++                }
++            };
 +            Thread worker = new Thread(new Runnable() {
 +                @Override
 +                public void run() {
-+                    String message;
 +                    boolean ok;
 +                    try {
-+                        int[] counts = install(app, dst, sp, want);
-+                        message = "Game data ready (extracted " + counts[0] + ", skipped " + counts[1] + ")";
++                        install(app, dst, sp, want, totalFiles, progress);
 +                        ok = true;
 +                    } catch (Throwable t) {
 +                        Log.e(TAG, "datapack install failed", t);
-+                        message = "Game data installation failed: " + t;
 +                        ok = false;
 +                    }
 +
-+                    final String resultMessage = message;
 +                    final boolean resultOk = ok;
 +                    ui.post(new Runnable() {
 +                        @Override
 +                        public void run() {
 +                            installing = false;
-+                            if (progress != null) {
-+                                try {
-+                                    progress.dismiss();
-+                                } catch (Throwable ignored) {
-+                                }
++                            if (!resultOk) {
++                                setLoadingFailed("游戏资源加载失败，请重新打开应用");
++                                toast(app, "游戏资源加载失败，请重新打开应用");
++                                return;
 +                            }
-+                            toast(app, resultMessage);
-+                            if (resultOk && !activity.isFinishing()) {
++                            setLoadingProgress(100);
++                            final String titleId = autoBootTitleId(app);
++                            final Activity currentActivity =
++                                    loadingActivity == null ? null : loadingActivity.get();
++                            if (titleId != null && !titleId.isEmpty()) {
 +                                try {
-+                                    activity.recreate();
++                                    NativeLib.INSTANCE.prepareFrontend();
++                                    Intent intent = Emulator.createLaunchIntent(
++                                            activity, titleId, autoBootTitleName(app));
++                                    if (currentActivity != null && !currentActivity.isFinishing()) {
++                                        currentActivity.startActivity(intent);
++                                        currentActivity.finish();
++                                    } else {
++                                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
++                                        app.startActivity(intent);
++                                    }
++                                } catch (Throwable t) {
++                                    Log.w(TAG, "direct launch failed", t);
++                                }
++                            } else if (currentActivity != null && !currentActivity.isFinishing()) {
++                                try {
++                                    currentActivity.recreate();
 +                                } catch (Throwable t) {
 +                                    Log.w(TAG, "recreate failed", t);
 +                                }
@@ -192,6 +217,99 @@ index 0000000..77af0d0
 +            installing = false;
 +            Log.e(TAG, "ensure failed", t);
 +        }
++    }
++
++    private interface InstallProgress {
++        void onProgress(int done, int total);
++    }
++
++    public static View createInstallView(Activity activity) {
++        final float density = activity.getResources().getDisplayMetrics().density;
++        final FrameLayout root = new FrameLayout(activity);
++        root.setBackgroundColor(Color.rgb(14, 16, 26));
++
++        final LinearLayout box = new LinearLayout(activity);
++        box.setOrientation(LinearLayout.VERTICAL);
++        box.setGravity(Gravity.CENTER_HORIZONTAL);
++        box.setPadding(dp(density, 32), dp(density, 24), dp(density, 32), dp(density, 24));
++        root.addView(box, new FrameLayout.LayoutParams(
++                ViewGroup.LayoutParams.MATCH_PARENT,
++                ViewGroup.LayoutParams.WRAP_CONTENT,
++                Gravity.CENTER));
++
++        final ImageView icon = new ImageView(activity);
++        icon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
++        try {
++            icon.setImageDrawable(activity.getPackageManager()
++                    .getApplicationIcon(activity.getApplicationInfo()));
++        } catch (Throwable t) {
++            Log.w(TAG, "app icon unavailable", t);
++        }
++        final int iconSize = dp(density, 144);
++        box.addView(icon, new LinearLayout.LayoutParams(iconSize, iconSize));
++
++        final TextView title = new TextView(activity);
++        title.setText("正在加载游戏资源");
++        title.setTextColor(Color.rgb(255, 255, 255));
++        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 25);
++        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
++        title.setGravity(Gravity.CENTER);
++        final LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
++                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
++        titleParams.topMargin = dp(density, 24);
++        box.addView(title, titleParams);
++
++        final TextView status = new TextView(activity);
++        status.setText("正在准备游戏数据… 0%");
++        status.setTextColor(Color.rgb(188, 194, 214));
++        status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
++        status.setGravity(Gravity.CENTER);
++        final LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(
++                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
++        statusParams.topMargin = dp(density, 10);
++        box.addView(status, statusParams);
++
++        final ProgressBar bar = new ProgressBar(
++                activity, null, android.R.attr.progressBarStyleHorizontal);
++        bar.setMax(100);
++        bar.setProgress(0);
++        bar.setProgressTintList(ColorStateList.valueOf(Color.rgb(255, 112, 145)));
++        bar.setProgressBackgroundTintList(ColorStateList.valueOf(Color.rgb(53, 58, 82)));
++        final LinearLayout.LayoutParams barParams = new LinearLayout.LayoutParams(
++                dp(density, 260), dp(density, 6));
++        barParams.topMargin = dp(density, 26);
++        box.addView(bar, barParams);
++
++        loadingProgress = new java.lang.ref.WeakReference<ProgressBar>(bar);
++        loadingStatus = new java.lang.ref.WeakReference<TextView>(status);
++        loadingActivity = new java.lang.ref.WeakReference<Activity>(activity);
++        return root;
++    }
++
++    private static void setLoadingProgress(int percent) {
++        final ProgressBar bar = loadingProgress == null ? null : loadingProgress.get();
++        if (bar != null) {
++            bar.setProgress(percent);
++        }
++        final TextView status = loadingStatus == null ? null : loadingStatus.get();
++        if (status != null) {
++            if (percent >= 100) {
++                status.setText("正在进入游戏…");
++            } else {
++                status.setText("正在准备游戏数据… " + percent + "%");
++            }
++        }
++    }
++
++    private static void setLoadingFailed(String message) {
++        final TextView status = loadingStatus == null ? null : loadingStatus.get();
++        if (status != null) {
++            status.setText(message);
++        }
++    }
++
++    private static int dp(float density, int value) {
++        return Math.round(value * density);
 +    }
 +
 +    /**
@@ -278,7 +396,8 @@ index 0000000..77af0d0
 +        }
 +    }
 +
-+    private static int[] install(Context ctx, File dst, SharedPreferences sp, String want) throws Exception {
++    private static int[] install(Context ctx, File dst, SharedPreferences sp, String want,
++                                 int totalFiles, InstallProgress progress) throws Exception {
 +        InputStream in = openParts(ctx);
 +        if (in == null) {
 +            throw new IllegalStateException("Missing assets/datapack/pack.*.dat");
@@ -287,6 +406,7 @@ index 0000000..77af0d0
 +        byte[] buf = new byte[BUF];
 +        int written = 0;
 +        int skipped = 0;
++        int processed = 0;
 +        try {
 +            ZipEntry entry;
 +            while ((entry = zin.getNextEntry()) != null) {
@@ -301,6 +421,10 @@ index 0000000..77af0d0
 +                File out = new File(dst, name);
 +                if (out.exists() && out.length() > 0) {
 +                    skipped++;
++                    processed++;
++                    if (progress != null && processed % PROGRESS_STRIDE == 0) {
++                        progress.onProgress(processed, totalFiles);
++                    }
 +                    continue;
 +                }
 +                File parent = out.getParentFile();
@@ -317,6 +441,10 @@ index 0000000..77af0d0
 +                    os.close();
 +                }
 +                written++;
++                processed++;
++                if (progress != null && processed % PROGRESS_STRIDE == 0) {
++                    progress.onProgress(processed, totalFiles);
++                }
 +            }
 +        } finally {
 +            try {
@@ -327,6 +455,9 @@ index 0000000..77af0d0
 +        repairPrefPath(dst);
 +        sp.edit().putString(KEY_VERSION, want).commit();
 +        Log.i(TAG, "datapack installed: written=" + written + " skipped=" + skipped);
++        if (progress != null) {
++            progress.onProgress(processed, totalFiles > 0 ? totalFiles : processed);
++        }
 +        return new int[] { written, skipped };
 +    }
 +
@@ -400,42 +531,27 @@ index 0000000..77af0d0
 +    }
 +}
 diff --git a/android/app/src/main/java/org/vita3k/emulator/MainActivity.kt b/android/app/src/main/java/org/vita3k/emulator/MainActivity.kt
-index 6eef2f5..43feab3 100644
 --- a/android/app/src/main/java/org/vita3k/emulator/MainActivity.kt
 +++ b/android/app/src/main/java/org/vita3k/emulator/MainActivity.kt
-@@ -101,6 +101,11 @@ class MainActivity : AppCompatActivity() {
+@@ -101,8 +101,20 @@
      override fun onCreate(savedInstanceState: Bundle?) {
          super.onCreate(savedInstanceState)
  
 +        DataPack.ensure(this)
 +        AppStorage.setInitialSetupCompleted(this, true)
++        setTheme(R.style.Theme_Vita3K)
 +        if (DataPack.isInstalling()) {
++            setContentView(DataPack.createInstallView(this))
 +            return
 +        }
          prepareFrontendRuntime()
-         setTheme(R.style.Theme_Vita3K)
- 
-@@ -118,6 +120,14 @@ class MainActivity : AppCompatActivity() {
-                 )
-             }
-         }
-+
-+        if (!autoBootHandled && !DataPack.isInstalling()) {
-+            val titleId = DataPack.autoBootTitleId(this)
-+            if (!titleId.isNullOrBlank()) {
-+                autoBootHandled = true
-+                launchApp(titleId, DataPack.autoBootTitleName(this))
-+            }
+-        setTheme(R.style.Theme_Vita3K)
++        val autoBootTitleId = DataPack.autoBootTitleId(this)
++        if (!autoBootTitleId.isNullOrBlank()) {
++            startActivity(Emulator.createLaunchIntent(this, autoBootTitleId, DataPack.autoBootTitleName(this)))
++            finish()
++            return
 +        }
-     }
  
-     fun requestStorageFolderChange(onResult: (String?) -> Unit) {
-@@ -245,4 +255,8 @@ class MainActivity : AppCompatActivity() {
-     private fun prepareFrontendRuntime() {
-         NativeLib.prepareFrontend()
-     }
-+
-+    companion object {
-+        private var autoBootHandled = false
-+    }
- }
+         val storagePath = AppStorage.storageRootPath(this)
+         appsListViewModel.initialize(storagePath)
